@@ -1,0 +1,121 @@
+// Parametry
+input double risk_percent = 2.5;  // Ryzyko w procentach
+string lastSignal = ""; // Do ochrony przed duplikatem
+
+// Obliczanie wielkości pozycji
+double CalculateLotSize(double entry_price, double stop_loss_price) {
+    if (entry_price == stop_loss_price) {
+        Print("Błąd: Cena wejścia równa stop loss.");
+        return 0;
+    }
+
+    double stop_loss_pips = MathAbs(entry_price - stop_loss_price) / Point;
+    double risk_money = AccountBalance() * (risk_percent / 100.0);
+    double pip_value_per_lot = 10.0;
+    double lot_size = risk_money / (pip_value_per_lot * stop_loss_pips);
+    lot_size *= 10;
+
+    return NormalizeDouble(lot_size, 2);
+}
+
+// Logowanie transakcji z separatorem ";"
+void LogTransaction(string symbol, string side, double price, double sl, double tp, double lot) {
+    string logFile = "transaction_history.csv";
+    int handle = FileOpen(logFile, FILE_WRITE | FILE_READ | FILE_SHARE_WRITE);
+
+    if (handle != -1) {
+        FileSeek(handle, 0, SEEK_END);
+        string date = TimeToString(TimeCurrent(), TIME_DATE | TIME_MINUTES);
+        string line = date + ";" + symbol + ";" + side + ";" +
+                      DoubleToString(price, Digits) + ";" +
+                      DoubleToString(sl, Digits) + ";" +
+                      DoubleToString(tp, Digits) + ";" +
+                      DoubleToString(lot, 2);
+        FileWriteString(handle, line + "\n");
+        FileClose(handle);
+    } else {
+        Print("Błąd przy zapisie do historii transakcji.");
+    }
+}
+
+// Odczyt danych z pliku CSV
+void ReadSignalFromCSV(string file_path, string &symbol, string &side, double &entry, double &sl, double &tp, long &timestamp, int digits) {
+    if (!FileIsExist(file_path)) {
+        return;
+    }
+
+    int file_handle = FileOpen(file_path, FILE_READ | FILE_CSV);
+    if (file_handle != -1) {
+        string line, last_line;
+        string parts[];
+
+        while (!FileIsEnding(file_handle)) {
+            line = FileReadString(file_handle);
+            last_line = line;
+        }
+
+        StringSplit(last_line, ',', parts);
+
+        if (ArraySize(parts) >= 6) {
+            symbol = parts[0];
+            side = parts[1];
+            entry = NormalizeDouble(StrToDouble(parts[2]), digits);
+            sl = NormalizeDouble(StrToDouble(parts[3]), digits);
+            tp = NormalizeDouble(StrToDouble(parts[4]), digits);
+            timestamp = StrToInteger(parts[5]);
+        }
+
+        FileClose(file_handle);
+    }
+}
+
+// Główna funkcja
+void OnTick() {
+    string symbol, side;
+    double entry, sl, tp;
+    long timestamp;
+    string file_path = "signals.csv";
+
+    int digits = (int)MarketInfo(Symbol(), MODE_DIGITS);
+    ReadSignalFromCSV(file_path, symbol, side, entry, sl, tp, timestamp, digits);
+
+    // ⏱️ Ignoruj sygnał, jeśli jest starszy niż 60 sekund
+    if (TimeCurrent() - timestamp > 60) {
+        Print("Sygnał przeterminowany, ignoruję.");
+        return;
+    }
+
+    if (symbol != "" && side != "" && entry != 0 && sl != 0 && tp != 0) {
+        string currentSignal = symbol + side + DoubleToString(sl, digits) + DoubleToString(tp, digits);
+        if (currentSignal == lastSignal) {
+            return;
+        }
+
+        double market_price = NormalizeDouble((side == "buy") ? MarketInfo(symbol, MODE_ASK) : MarketInfo(symbol, MODE_BID), digits);
+        double lot_size = CalculateLotSize(entry, sl);
+
+        if (lot_size > 0) {
+            int ticket;
+            sl = NormalizeDouble(sl, digits);
+            tp = NormalizeDouble(tp, digits);
+
+            if (side == "buy") {
+                ticket = OrderSend(symbol, OP_BUY, lot_size, market_price, 3, sl, tp, "Buy Signal", 0, 0, Blue);
+            } else {
+                ticket = OrderSend(symbol, OP_SELL, lot_size, market_price, 3, sl, tp, "Sell Signal", 0, 0, Red);
+            }
+
+            if (ticket > 0) {
+                lastSignal = currentSignal;
+
+                // 🔒 Usuń plik sygnału po otwarciu pozycji
+                FileDelete(file_path);
+
+                // ✍️ Zapisz dane do historii
+                LogTransaction(symbol, side, market_price, sl, tp, lot_size);
+            } else {
+                Print("Błąd otwarcia pozycji: ", GetLastError());
+            }
+        }
+    }
+}

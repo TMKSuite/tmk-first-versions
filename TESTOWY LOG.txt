@@ -1,0 +1,4 @@
+PRZYKŁADOWA POZYCJA DO TESTÓW (ZMIENIĆ TYLKO URL NA AKTUALNY)
+
+
+Invoke-WebRequest -Uri "happy-obliging-coral.ngrok-free.app/webhook" -Method POST -Headers @{"Content-Type"="application/json"} -Body '{"symbol":"EURUSD", "side":"buy", "entry":1.13583, "sl":1.13682, "tp":1.14035, "timestamp":79541354653}'
